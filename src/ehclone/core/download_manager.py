@@ -10,7 +10,7 @@ from ehclone.db.crud.downloads import (
     active_gallery_ids,
     iter_queued_gallery_ids
 )
-from ehclone.downloader.aria2 import Aria2Client, task_id as archive_task_id
+from ehclone.downloader.aria2 import Aria2Client
 from ehclone.downloader.qbit import QbitClient
 from ehclone.logger import gallery_logger, logger
 
@@ -32,7 +32,7 @@ class DownloadManager:
 
         with session_generator() as session:
             active_ids = active_gallery_ids(session)
-        logger.debug('Fetched {} galleries with active downloads or pending cleanup', len(active_ids))
+        logger.debug('Fetched {} galleries with active downloads', len(active_ids))
         for gid in active_ids:
             log = gallery_logger(gid, None)
             try:
@@ -40,9 +40,11 @@ class DownloadManager:
                     gallery = session.get(Gallery, gid)
                     log = gallery_logger(gid, gallery.token)
                     with logger.contextualize(gid=gid, token=gallery.token):
+                        archiver_downloading = gallery.archiver == State.DOWNLOADING
                         self._check(gallery)
                         session.commit()
-                        self._cleanup_archive(gallery)
+                        if archiver_downloading:
+                            self._cleanup_archive(gallery)
             except Exception:
                 log.exception('Failed to check gallery')
 
@@ -137,14 +139,12 @@ class DownloadManager:
             except Exception:
                 self.aria2 = None
                 raise
-        gallery.archiver_task_id = archive_task_id(gallery.gid)
         gallery.archiver = State.DOWNLOADING
 
     def _check(self, gallery: Gallery) -> None:
         if gallery.bittorrent == State.DOWNLOADING and self.qbit:
             self._check_torrent(gallery)
-        if (gallery.archiver == State.DOWNLOADING
-                and gallery.archiver_task_id and self.aria2):
+        if gallery.archiver == State.DOWNLOADING and self.aria2:
             try:
                 status = self.aria2.get_status(gallery.gid)
             except Exception:
@@ -160,17 +160,19 @@ class DownloadManager:
                 )
 
     def _cleanup_archive(self, gallery: Gallery) -> None:
-        if (gallery.archiver in {State.COMPLETED, *FAILED}
-                and gallery.archiver_task_id and self.aria2):
+        """Attempt cleanup. Ignore failures."""
+        if gallery.archiver in {State.COMPLETED, *FAILED} and self.aria2:
+            log = gallery_logger(gallery.gid, gallery.token)
             if gallery.archiver == State.COMPLETED:
                 source = config.aria2.local_dir / f'{gallery.gid}_{gallery.token}.cbz'
-                source.unlink(missing_ok=True)
+                try:
+                    source.unlink(missing_ok=True)
+                except OSError as exc:
+                    log.warning('Failed to remove archive source: {}', exc)
             try:
                 self.aria2.remove_result(gallery.gid)
-            except Exception:
-                self.aria2 = None
-                raise
-            gallery.archiver_task_id = None
+            except Exception as exc:
+                log.warning('Failed to remove aria2 result: {}', exc)
 
     def _check_torrent(self, gallery: Gallery) -> None:
         try:

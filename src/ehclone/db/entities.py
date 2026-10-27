@@ -73,7 +73,6 @@ class Gallery(Base):
     archiver = Column(Enum(DownloadState), nullable=False, default=DownloadState.QUEUED, server_default='QUEUED')
     bittorrent_task_id = Column(String)
     bittorrent_started_at = Column(DateTime(timezone=False))
-    archiver_task_id = Column(String)
 
     tags = relationship('Tag', secondary=gallery_tag, back_populates='galleries')
     thumb = relationship('Thumb', back_populates='galleries')
@@ -94,12 +93,8 @@ class Gallery(Base):
         )),
         Index('ix_gallery_bittorrent_gid', 'gid',
               postgresql_where=bittorrent == DownloadState.DOWNLOADING),
-        Index('ix_gallery_archiver_gid', 'archiver', 'gid', postgresql_where=(
-            (archiver == DownloadState.DOWNLOADING)
-            | (archiver.in_([DownloadState.COMPLETED, DownloadState.DOWNLOAD_FAILED,
-                            DownloadState.VALIDATION_FAILED])
-               & archiver_task_id.isnot(None))
-        )),
+        Index('ix_gallery_archiver_gid', 'gid',
+              postgresql_where=archiver == DownloadState.DOWNLOADING),
     )
 
 

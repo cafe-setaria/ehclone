@@ -143,7 +143,7 @@ def test_aria2_rejects_invalid_json_in_success_response(monkeypatch):
         Aria2Client().get_status(123)
 
 
-def test_aria2_result_cleanup_retries_service_errors_but_accepts_missing_results(monkeypatch):
+def test_aria2_result_cleanup_propagates_service_errors_but_accepts_missing_results(monkeypatch):
     client = Aria2Client()
     rpc = Mock(side_effect=ConnectionError('offline'))
     monkeypatch.setattr(client, '_rpc', rpc)

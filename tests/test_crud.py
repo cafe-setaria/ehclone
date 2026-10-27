@@ -58,7 +58,6 @@ def test_metadata_refresh_updates_utc_timestamp_but_state_changes_do_not(session
     assert item.posted_at == item.torrents[0].added_at == datetime(2026, 1, 1)
     original = item.updated_at
     item.bittorrent = DownloadState.DOWNLOADING
-    item.archiver_task_id = 'task'
     item.dupe_with = 2
     session.commit()
     assert item.updated_at == original
@@ -69,7 +68,6 @@ def test_metadata_refresh_updates_utc_timestamp_but_state_changes_do_not(session
     assert item.rating == stored
     assert item.updated_at > original
     assert item.bittorrent == DownloadState.DOWNLOADING
-    assert item.archiver_task_id == 'task'
     assert item.dupe_with == 2
 
 
@@ -425,7 +423,6 @@ def test_download_paging_survives_state_changes_failures_and_stops_when_full(ses
         session.add(Gallery(
             gid=gid, token='a', title='Title', rating=400, updated_at=datetime(2020, 1, 1),
             archiver=DownloadState.DOWNLOADING if gid >= 8 else DownloadState.QUEUED,
-            archiver_task_id=str(gid) if gid >= 8 else None,
         ))
     session.commit()
 
@@ -450,9 +447,6 @@ def test_download_paging_survives_state_changes_failures_and_stops_when_full(ses
             raise ConnectionError('status unavailable')
         item.archiver = DownloadState.COMPLETED
 
-    def cleanup(item):
-        item.archiver_task_id = None
-
     enqueue = manager._enqueue
 
     def enqueue_with_failure(item, qbit_active, aria2_active):
@@ -465,7 +459,7 @@ def test_download_paging_survives_state_changes_failures_and_stops_when_full(ses
         item.archiver = DownloadState.DOWNLOADING
 
     monkeypatch.setattr(manager, '_check', check)
-    monkeypatch.setattr(manager, '_cleanup_archive', cleanup)
+    monkeypatch.setattr(manager, '_cleanup_archive', Mock())
     monkeypatch.setattr(manager, '_enqueue', enqueue_with_failure)
     monkeypatch.setattr(manager, '_start_archive', start)
     manager.run()
@@ -802,12 +796,13 @@ def test_excluded_duplicate_winner_still_suppresses_eligible_download(dedupe_ses
     assert list(downloads.iter_queued_gallery_ids()) == []
 
 
-def test_download_completion_survives_source_cleanup_rollback(session, tmp_path, monkeypatch):
+@pytest.mark.parametrize('failure', ['source', 'result'])
+def test_download_completion_does_not_retry_cleanup(session, tmp_path, monkeypatch, failure):
     from pathlib import Path
     from unittest.mock import Mock
     from ehclone.core import download_manager
 
-    item = Gallery(gid=1, token='a', archiver=DownloadState.DOWNLOADING, archiver_task_id='abc')
+    item = Gallery(gid=1, token='a', archiver=DownloadState.DOWNLOADING)
     session.add(item)
     session.commit()
 
@@ -830,12 +825,17 @@ def test_download_completion_survives_source_cleanup_rollback(session, tmp_path,
     monkeypatch.setattr(download_manager, 'validate', validate)
     manager = download_manager.DownloadManager()
     with monkeypatch.context() as patch:
-        patch.setattr(Path, 'unlink', Mock(side_effect=PermissionError('busy')))
+        if failure == 'source':
+            patch.setattr(Path, 'unlink', Mock(side_effect=PermissionError('busy')))
+        else:
+            aria2.remove_result.side_effect = ConnectionError('offline')
         manager.run()
     session.expire_all()
     assert item.archiver == DownloadState.COMPLETED
-    assert item.archiver_task_id == 'abc'
     assert downloads.active_counts(session) == (0, 0)
+    assert downloads.active_gallery_ids(session) == []
     manager.run()
-    assert item.archiver_task_id is None
+    assert downloads.active_gallery_ids(session) == []
+    aria2.remove_result.assert_called_once_with(1)
+    aria2.get_status.assert_called_once_with(1)
     validate.assert_called_once()

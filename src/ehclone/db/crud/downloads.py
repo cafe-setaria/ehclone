@@ -16,8 +16,6 @@ def active_gallery_ids(session) -> list[int]:
     query = select(Gallery.gid).where(
         (Gallery.bittorrent == State.DOWNLOADING)
         | (Gallery.archiver == State.DOWNLOADING)
-        | (Gallery.archiver.in_([State.COMPLETED, State.DOWNLOAD_FAILED, State.VALIDATION_FAILED])
-        & Gallery.archiver_task_id.isnot(None))
     )
     return list(session.scalars(query.order_by(Gallery.gid.desc())))
 

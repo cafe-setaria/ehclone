@@ -207,7 +207,6 @@ def test_sync_failure_preserves_download_for_retry(paths, monkeypatch, backend, 
         manager.qbit.matches_directory.return_value = True
     else:
         gallery.archiver = State.DOWNLOADING
-        gallery.archiver_task_id = 'abc'
         manager.aria2.get_status.return_value = {'status': 'complete'}
     with zipfile.ZipFile(source, 'w') as archive:
         archive.writestr('page.jpg', b'a')
@@ -486,7 +485,6 @@ def test_download_packaging_blacklist_and_source_lifecycle(paths, monkeypatch, b
         manager.qbit.matches_directory.return_value = True
     else:
         gallery.archiver = State.DOWNLOADING
-        gallery.archiver_task_id = 'abc'
         manager.aria2.get_status.return_value = {'status': 'complete'}
     with zipfile.ZipFile(source, 'w') as archive:
         archive.writestr('a.jpg', b'a')

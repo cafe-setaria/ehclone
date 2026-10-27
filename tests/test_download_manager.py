@@ -28,7 +28,7 @@ def local_timezone(request, monkeypatch):
             time.tzset()
 
 
-def test_archive_submission_records_deterministic_id_after_success(monkeypatch):
+def test_archive_submission_marks_downloading_after_success(monkeypatch):
     manager = DownloadManager()
     manager.aria2 = Mock()
     manager.aria2.get_status.return_value = None
@@ -38,14 +38,12 @@ def test_archive_submission_records_deterministic_id_after_success(monkeypatch):
 
     def submit(gid, url, out):
         assert gallery.archiver == State.QUEUED
-        assert gallery.archiver_task_id is None
         return 'ec00000000000001'
 
     manager.aria2.add_task.side_effect = submit
     manager._enqueue(gallery, 0, 0)
     manager.aria2.add_task.assert_called_once_with(1, 'https://archive', '1_token.cbz')
     manager.aria2.get_status.assert_called_once_with(1)
-    assert gallery.archiver_task_id == 'ec00000000000001'
     assert gallery.archiver == State.DOWNLOADING
 
 
@@ -60,7 +58,6 @@ def test_failed_archive_submission_remains_queued_for_retry(monkeypatch):
     with pytest.raises(ConnectionError):
         manager._start_archive(gallery)
     assert gallery.archiver == State.QUEUED
-    assert gallery.archiver_task_id is None
     assert manager.aria2 is None
 
     manager.aria2 = aria2
@@ -68,7 +65,6 @@ def test_failed_archive_submission_remains_queued_for_retry(monkeypatch):
     aria2.add_task.return_value = 'ec00000000000001'
     manager._start_archive(gallery)
     assert gallery.archiver == State.DOWNLOADING
-    assert gallery.archiver_task_id == 'ec00000000000001'
 
 
 @pytest.mark.parametrize('status', ['active', 'waiting', 'complete', 'error'])
@@ -84,12 +80,10 @@ def test_archive_reuses_task_after_lost_submission_response(monkeypatch, status)
     with pytest.raises(ConnectionError):
         manager._start_archive(gallery)
     assert gallery.archiver == State.QUEUED
-    assert gallery.archiver_task_id is None
 
     manager.aria2 = aria2
     manager._start_archive(gallery)
     assert gallery.archiver == State.DOWNLOADING
-    assert gallery.archiver_task_id == 'ec00000000000123'
     aria2.add_task.assert_called_once_with(123, 'https://archive', '123_token.cbz')
     archive_url.assert_called_once_with(123, 'token')
 
@@ -105,10 +99,22 @@ def test_archive_status_error_does_not_submit_or_change_state(monkeypatch):
     with pytest.raises(ConnectionError):
         manager._start_archive(gallery)
     assert gallery.archiver == State.QUEUED
-    assert gallery.archiver_task_id is None
     assert manager.aria2 is None
     aria2.add_task.assert_not_called()
     archive_url.assert_not_called()
+
+
+def test_archive_status_uses_gallery_id():
+    manager = DownloadManager()
+    manager.aria2 = Mock()
+    manager.qbit = None
+    manager.aria2.get_status.return_value = {'status': 'active'}
+    gallery = Gallery(gid=123, token='token', archiver=State.DOWNLOADING)
+
+    manager._check(gallery)
+
+    manager.aria2.get_status.assert_called_once_with(123)
+    assert gallery.archiver == State.DOWNLOADING
 
 
 @pytest.mark.parametrize('status,valid,expected', [
@@ -128,8 +134,7 @@ def test_archive_cleans_results_only_after_finishing(tmp_path, monkeypatch, stat
     manager.qbit = None
     manager.aria2.get_status.return_value = {'status': status} if status else None
     monkeypatch.setattr(download_manager, 'validate', Mock(return_value=valid))
-    gallery = Gallery(gid=1, token='token', archiver=State.DOWNLOADING,
-                      archiver_task_id='abc')
+    gallery = Gallery(gid=1, token='token', archiver=State.DOWNLOADING)
     manager._check(gallery)
     manager.aria2.get_status.assert_called_once_with(1)
     assert gallery.archiver == expected
@@ -138,16 +143,13 @@ def test_archive_cleans_results_only_after_finishing(tmp_path, monkeypatch, stat
     assert source.exists() == (expected != State.COMPLETED)
     if expected == State.DOWNLOADING:
         manager.aria2.remove_result.assert_not_called()
-        assert gallery.archiver_task_id == 'abc'
     else:
         manager.aria2.remove_result.assert_called_once_with(1)
-        assert gallery.archiver_task_id is None
 
 
-def test_cleanup_failure_preserves_final_state_and_retries(tmp_path, monkeypatch):
+def test_cleanup_failure_preserves_final_state_and_keeps_aria2_available(tmp_path, monkeypatch):
     monkeypatch.setattr(download_manager.config.aria2, 'local_dir', tmp_path)
-    gallery = Gallery(gid=1, token='token', archiver=State.DOWNLOADING,
-                      archiver_task_id='abc')
+    gallery = Gallery(gid=1, token='token', archiver=State.DOWNLOADING)
     session = Mock()
     session.get.return_value = gallery
     committed = []
@@ -176,13 +178,11 @@ def test_cleanup_failure_preserves_final_state_and_retries(tmp_path, monkeypatch
     manager = DownloadManager()
     manager.run()
     assert gallery.archiver == State.COMPLETED
-    assert gallery.archiver_task_id == 'abc'
+    assert manager.aria2 is aria2
 
-    aria2.remove_result.side_effect = None
     manager.run()
     assert gallery.archiver == State.COMPLETED
-    assert gallery.archiver_task_id is None
-    assert aria2.remove_result.call_count == 2
+    aria2.remove_result.assert_called_once_with(1)
     validate.assert_called_once()
 
 
@@ -268,7 +268,6 @@ def test_enqueue_respects_expunged_config(monkeypatch, include_expunged, expunge
         assert gallery.archiver == State.QUEUED
         assert gallery.bittorrent_task_id is None
         assert gallery.bittorrent_started_at is None
-        assert gallery.archiver_task_id is None
 
 
 @pytest.mark.parametrize('categories', [[], [Category.MANGA, Category.DOUJINSHI]])
@@ -294,7 +293,6 @@ def test_enqueue_respects_include_categories(monkeypatch, categories, category, 
         assert gallery.archiver == State.QUEUED
         assert gallery.bittorrent_task_id is None
         assert gallery.bittorrent_started_at is None
-        assert gallery.archiver_task_id is None
         assert gallery.dupe_with is None
 
 
@@ -346,7 +344,6 @@ def test_enqueue_requires_all_include_tags_without_marking_skipped_galleries(
         assert gallery.archiver == State.QUEUED
         assert gallery.bittorrent_task_id is None
         assert gallery.bittorrent_started_at is None
-        assert gallery.archiver_task_id is None
         assert gallery.dupe_with is None
 
 
@@ -386,27 +383,22 @@ def test_enqueue_excludes_any_matching_tag_without_marking_skipped_galleries(
         assert gallery.archiver == State.QUEUED
         assert gallery.bittorrent_task_id is None
         assert gallery.bittorrent_started_at is None
-        assert gallery.archiver_task_id is None
         assert gallery.dupe_with is None
 
 
-def test_source_cleanup_failure_retries_without_revalidating(tmp_path, monkeypatch):
+def test_source_cleanup_failure_still_removes_aria2_result(tmp_path, monkeypatch):
     monkeypatch.setattr(download_manager.config.aria2, 'local_dir', tmp_path)
     source = tmp_path / '1_token.cbz'
     source.write_bytes(b'original archive')
     manager = DownloadManager()
     manager.aria2 = Mock()
-    gallery = Gallery(gid=1, token='token', archiver=State.COMPLETED, archiver_task_id='abc')
+    gallery = Gallery(gid=1, token='token', archiver=State.COMPLETED)
     with monkeypatch.context() as patch:
         patch.setattr(Path, 'unlink', Mock(side_effect=PermissionError('busy')))
-        with pytest.raises(PermissionError):
-            manager._cleanup_archive(gallery)
+        manager._cleanup_archive(gallery)
     assert gallery.archiver == State.COMPLETED
-    assert gallery.archiver_task_id == 'abc'
-    manager.aria2.remove_result.assert_not_called()
-    manager._cleanup_archive(gallery)
-    assert not source.exists()
-    assert gallery.archiver_task_id is None
+    manager.aria2.remove_result.assert_called_once_with(1)
+    assert source.exists()
 
 
 @pytest.mark.parametrize('enabled,age_minutes,checked_minutes,eligible', [

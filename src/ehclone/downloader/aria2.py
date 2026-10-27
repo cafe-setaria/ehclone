@@ -72,7 +72,6 @@ class Aria2Client:
         try:
             self._rpc('removeDownloadResult', [task_id(gid)])
         except Aria2Error as exc:
-            # Cleanup retries can find a result removed before a DB commit.
             if exc.code == 1 and re.fullmatch(r'GID .+ is not found', str(exc).rstrip('.')):
                 return
             raise
