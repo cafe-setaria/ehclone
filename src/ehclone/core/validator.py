@@ -11,7 +11,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from bs4 import BeautifulSoup, NavigableString, Tag
-from PIL import Image, ImageSequence
+from PIL import Image, ImageFile, ImageSequence
 import zxingcpp
 
 from ehclone.config import config
@@ -22,6 +22,10 @@ from ehclone.logger import logger, gallery_logger
 
 ARCHIVE_SUFFIXES = {'.zip', '.cbz', '.rar', '.cbr', '.7z'}
 IMAGE_SUFFIXES = {'.jpg', '.jpeg', '.png', '.gif', '.webp', '.avif', '.bmp'}
+
+# Compressed file sizes do not map directly to decoded pixel counts.
+Image.MAX_IMAGE_PIXELS = 300_000_000
+ImageFile.LOAD_TRUNCATED_IMAGES = True
 
 def soup_to_text(tag: Tag, ehs):
     _inline_elements = { 'a', 'abbr', 'acronym', 'audio', 'b', 'bdi', 'bdo', 'big', 'button', 'canvas', 'cite', 'code', 'data', 'datalist', 'del', 'dfn', 'em', 'embed', 'i', 'iframe', 'img', 'input', 'ins', 'kbd', 'label', 'map', 'mark', 'meter', 'noscript', 'object', 'output', 'picture', 'progress', 'q', 'ruby', 's', 'samp', 'script', 'select', 'slot', 'small', 'span', 'strong', 'sub', 'sup', 'svg', 'template', 'textarea', 'time', 'u', 'tt', 'var', 'video', 'wbr', 'br' }
@@ -265,7 +269,7 @@ def validate(gid: int, token: str, source: Path) -> bool:
             if qr_keywords:
                 try:
                     decoded = _decode_qr(image)
-                except (OSError, ValueError):
+                except (OSError, ValueError, SyntaxError, Image.DecompressionBombError):
                     log.exception('QR scan failed for {}', image.relative_to(raw))
                     decoded = set()
                 matches = [text for text in decoded if any(keyword in text for keyword in qr_keywords)]
