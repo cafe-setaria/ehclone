@@ -91,6 +91,54 @@ def test_gdata_request_error_returns_failure(monkeypatch):
     assert client.gdata([[42, 'abc']]) == []
 
 
+def test_gdata_unescapes_top_level_and_nested_html_entities(monkeypatch):
+    client = EHSession()
+    payload = {
+        'gmetadata': [{
+            'gid': 42,
+            'token': 'abc',
+            'title': 'Rock &amp; Roll &#039;26 &quot;Special&quot; &lt;1&gt;',
+            'title_jpn': '[サークル] A &amp; B &#x2605;',
+            'uploader': 'Foo &amp; Bar&#039;s',
+            'filesize': 12345,
+            'expunged': False,
+            'tags': ['artist:a &amp; b', 'language:japanese'],
+            'torrents': [
+                {
+                    'hash': '0123456789abcdef',
+                    'added': '1767225600',
+                    'name': '[Circle] A &amp; B &#039;Vol.1&#039;.zip',
+                    'tsize': '100',
+                    'fsize': '200',
+                },
+            ],
+        }],
+    }
+    response = SimpleNamespace(json=lambda: payload)
+    monkeypatch.setattr(client, 'post', Mock(return_value=response))
+
+    result = client.gdata([[42, 'abc']])
+    assert result == [{
+        'gid': 42,
+        'token': 'abc',
+        'title': 'Rock & Roll \'26 "Special" <1>',
+        'title_jpn': '[サークル] A & B ★',
+        'uploader': "Foo & Bar's",
+        'filesize': 12345,
+        'expunged': False,
+        'tags': ['artist:a & b', 'language:japanese'],
+        'torrents': [
+            {
+                'hash': '0123456789abcdef',
+                'added': '1767225600',
+                'name': "[Circle] A & B 'Vol.1'.zip",
+                'tsize': '100',
+                'fsize': '200',
+            },
+        ],
+    }]
+
+
 @pytest.mark.parametrize('method', ['get', 'post'])
 def test_failed_stream_response_is_closed(monkeypatch, method):
     client = EHSession()

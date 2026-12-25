@@ -1,5 +1,4 @@
 import re
-import html
 from datetime import timezone
 from email.utils import parsedate_to_datetime
 from html import unescape
@@ -10,6 +9,16 @@ import requests
 
 from ehclone.config import config
 from ehclone.logger import gallery_logger, logger
+
+
+def _unescape_metadata(value):
+    if isinstance(value, str):
+        return unescape(value)
+    if isinstance(value, list):
+        return [_unescape_metadata(item) for item in value]
+    if isinstance(value, dict):
+        return {k: _unescape_metadata(v) for k, v in value.items()}
+    return value
 
 
 class EHSession:
@@ -149,11 +158,7 @@ class EHSession:
                 gid = d.get('gid')
                 token = d.get('token')
                 if gid and token and token == giddict.get(gid):
-                    _d = {
-                        k: html.unescape(v) if isinstance(v, str) else v
-                        for k, v in d.items()
-                    }
-                    results.append(_d)
+                    results.append(_unescape_metadata(d))
                     del giddict[gid]
                 else:
                     gallery_logger(gid, token).error('GDATA response missing or invalid')
