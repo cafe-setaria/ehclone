@@ -451,9 +451,38 @@ def test_same_title_galleries_keep_separate_archives(paths, monkeypatch, title):
     assert len(archives) == 2
     for gid, content in zip(gids, [b'first gallery', b'second gallery']):
         output = next(path for path in archives if path.name.endswith(f' [{gid}].cbz'))
-        assert len(output.name.encode('utf-8')) <= 250
+        assert len(output.name.removesuffix(f' [{gid}].cbz').encode('utf-8')) <= 230
+        assert len(output.name.encode('utf-8')) <= 255
         with zipfile.ZipFile(output) as archive:
             assert archive.read('0001.jpg') == content
+
+
+def test_normalize_filename_truncates_to_200_head_and_30_tail_bytes():
+    exact_230 = 'a' * 230
+    assert validator.normalize_filename(exact_230) == exact_230
+
+    head = 'H' * 200
+    middle = 'M' * 40
+    tail = 'T' * 30
+    result = validator.normalize_filename(head + middle + tail)
+    assert result == head + tail
+    assert len(result.encode('utf-8')) == 230
+
+
+def test_normalize_filename_utf8_splice_does_not_corrupt_multibyte_chars():
+    # 'あ' is 3 bytes (e3 81 82); 99 * 3 + 1 = 298 bytes.
+    # encoded[:200] ends with e3 81 and encoded[-30:] starts with 81 82.
+    # Joining before decoding would fabricate 'ぁ' (e3 81 81).
+    title = 'あ' * 99 + 'a'
+    result = validator.normalize_filename(title)
+    assert result == 'あ' * 66 + 'あ' * 9 + 'a'
+    assert 'ぁ' not in result
+    assert len(result.encode('utf-8')) <= 230
+
+
+def test_normalize_filename_reserved_name_keeps_sanitization():
+    assert validator.normalize_filename('CON.a/b') == '_CON.a／b'
+    assert validator.normalize_filename('con') == '_con'
 
 
 def test_online_page_numbers_must_cover_database_count(monkeypatch):

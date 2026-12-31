@@ -63,7 +63,7 @@ def normalize_filename(name):
         '◯': _circle, '○': _circle, '⚬': _circle, '⚫': _circle, '⬤': _circle, '●': _circle,
         '·': _dot, '˙': _dot, '•': _dot, '∙': _dot, '⋅': _dot,
         '✭': _star, '★': _star, '✩': _star, '✫': _star, '✬': _star, '✮': _star, '✯': _star, '✰': _star,
-        '❤': _heart, '❤': _heart, '♥': _heart,
+        '❤': _heart, '♥': _heart,
     }
 
     replace_chars = ''.join(normalize_table.keys())
@@ -86,12 +86,15 @@ def normalize_filename(name):
         *(f'LPT{i}' for i in range(1, 10)),
     }
     if safename.upper().split('.')[0] in reserved:
-        safename = f'_{name}'
+        safename = f'_{safename}'
 
     encoded = safename.encode('utf-8')
-    if len(encoded) > 250:
-        encoded = encoded[:230] + encoded[-20:]
-    safe_name = encoded.decode('utf-8', errors='ignore')
+    if len(encoded) > 230:
+        head = encoded[:200].decode('utf-8', errors='ignore')
+        tail = encoded[-30:].decode('utf-8', errors='ignore')
+        safe_name = head + tail
+    else:
+        safe_name = safename
 
     if name != safe_name:
         logger.info(f'Normalized "{name}" -> "{safe_name}"')
@@ -220,14 +223,11 @@ def validate(gid: int, token: str, source: Path) -> bool:
 
     title, tags, checksums, info, posted_at = _gallery_info(gid, token)
     suffix = f' [{gid}]{config.archiver.extension}'
-    # Reserve space for the full ID and extension even when the title is long.
-    title_bytes = normalize_filename(title).encode('utf-8')
-    filename_title = title_bytes[:250 - len(suffix.encode('utf-8'))].decode('utf-8', errors='ignore').rstrip()
     destination = (
         config.dest.resolve()
         / f'{posted_at:%Y}'
         / f'{posted_at:%m}'
-        / f'{filename_title}{suffix}'
+        / f'{normalize_filename(title)}{suffix}'
     )
 
     config.cache.mkdir(parents=True, exist_ok=True)
